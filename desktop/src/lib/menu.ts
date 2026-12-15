@@ -278,6 +278,12 @@ export function buildNativeMenu(
       editorCommands
     ),
     item("format.link", copy.link, "CmdOrCtrl+L", editorCommands),
+    item(
+      "format.image",
+      copy.insertImage,
+      "CmdOrCtrl+Shift+I",
+      editorCommands
+    ),
     separator,
     item(
       "format.clear",

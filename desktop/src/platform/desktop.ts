@@ -1,10 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   FileEntry,
   FileMutationResult,
   FileProperties,
+  ImageInsertion,
   OpenWorkspaceResult,
   SaveFileResult,
   WorkspaceDirectory,
@@ -17,6 +18,12 @@ const MARKDOWN_FILTERS = [
   {
     name: "Markdown",
     extensions: ["md", "markdown", "txt"]
+  }
+];
+const IMAGE_FILTERS = [
+  {
+    name: "Images",
+    extensions: ["png", "jpg", "jpeg", "gif", "webp"]
   }
 ];
 
@@ -188,6 +195,25 @@ export const desktopAdapter: PlatformAdapter = {
 
   async pathExists(paths) {
     return invoke<boolean[]>("existing_paths", { paths });
+  },
+
+  async importImage(documentPath) {
+    const selected = await open({
+      title: "Insert image",
+      directory: false,
+      multiple: false,
+      filters: IMAGE_FILTERS
+    });
+    const sourcePath = Array.isArray(selected) ? selected[0] : selected;
+    if (!sourcePath) return null;
+    return invoke<ImageInsertion>("import_workspace_image", {
+      sourcePath,
+      documentPath
+    });
+  },
+
+  resolveImageUrl(workspacePath) {
+    return convertFileSrc(workspacePath, "scribblemark-asset");
   },
 
   async listenWorkspaceChanges(handler) {

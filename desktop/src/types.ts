@@ -67,6 +67,12 @@ export interface FileProperties {
   lineCount: number;
 }
 
+export interface ImageInsertion {
+  source: string;
+  workspacePath: string;
+  name: string;
+}
+
 export interface OutlineItem {
   level: number;
   text: string;

@@ -687,6 +687,28 @@ export default function App() {
     [setSidebarTab]
   );
 
+  const insertImage = useCallback(async () => {
+    const documentPath = useWorkspaceStore.getState().activePath;
+    if (!documentPath) return;
+    clearError();
+    try {
+      const insertion = await platform.importImage(documentPath);
+      if (
+        !insertion ||
+        useWorkspaceStore.getState().activePath !== documentPath
+      ) {
+        return;
+      }
+      editorRef.current?.insertImage(insertion.source, insertion.name);
+    } catch (imageError) {
+      reportError(
+        imageError instanceof Error
+          ? imageError.message
+          : "imageImportFailed"
+      );
+    }
+  }, [clearError, reportError]);
+
   const runCommand = useCallback(
     (id: string) => {
       if (!hasDocument && id.startsWith("format.")) return;
@@ -836,6 +858,9 @@ export default function App() {
           if (href !== null) editorRef.current?.setLink(href);
           break;
         }
+        case "format.image":
+          if (!sourceMode) void insertImage();
+          break;
         case "format.clear":
           if (!sourceMode) editorRef.current?.clearFormatting();
           break;
@@ -885,6 +910,7 @@ export default function App() {
       exportHtml,
       exportPdf,
       hasDocument,
+      insertImage,
       openFileProperties,
       openCommands,
       openFind,
@@ -1091,6 +1117,14 @@ export default function App() {
         }
         if (code === "KeyI" && !event.shiftKey && !event.altKey) {
           fire("format.italic", true);
+          return;
+        }
+        if (
+          code === "KeyI" &&
+          event.shiftKey &&
+          !event.altKey
+        ) {
+          fire("format.image", true);
           return;
         }
         if (code === "KeyU" && !event.shiftKey && !event.altKey) {
@@ -1362,6 +1396,11 @@ export default function App() {
         disabled: editorDisabled,
         disabledReason: copy.noDocumentTitle
       }),
+      command("format.image", copy.insertImage, "file", {
+        hint: formatShortcut("⌘⇧I"),
+        disabled: editorDisabled,
+        disabledReason: copy.noDocumentTitle
+      }),
       command("format.clear", copy.clearFormatting, "close", {
         disabled: editorDisabled,
         disabledReason: copy.noDocumentTitle
@@ -1533,6 +1572,7 @@ export default function App() {
                   key={activePath ?? "empty"}
                   ref={editorRef}
                   path={activePath ?? ""}
+                  documentRelativePath={activeFile?.relativePath ?? ""}
                   content={content}
                   placeholder={copy.noDocumentBody}
                   focusMode={focusMode}

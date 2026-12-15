@@ -19,6 +19,8 @@ The formal desktop application for Scribblemark. It uses a direct-editing Markdo
 
 The production bundle is local-first. The only runtime network capability currently allowed by the CSP is the local Tauri IPC channel and the Vite development server.
 
+The current `v0.2.2` candidate adds image insertion. Imported images are validated and copied into the workspace `assets/images/` directory, Markdown stores a relative path, and the `scribblemark-asset` protocol only serves validated images from that directory.
+
 ## Supported Platforms
 
 | Platform | Architecture | Package |
@@ -95,6 +97,8 @@ pnpm tauri build --target x86_64-apple-darwin --bundles dmg
 pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
 ```
 
+When building a macOS bundle locally with `--ci`, set `APPLE_SIGNING_IDENTITY="-"` so the complete app bundle is ad-hoc signed. The release workflow sets this automatically; without it, Tauri may leave only the executable's linker signature.
+
 ## Continuous Integration
 
 `.github/workflows/desktop-ci.yml` runs:
@@ -109,8 +113,8 @@ The native matrix uses `windows-latest`, `macos-15-intel`, and `macos-15`. The t
 Pushing a semantic tag that matches `desktop/src-tauri/tauri.conf.json` triggers `.github/workflows/desktop-release.yml`:
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 The workflow builds all three platforms, uploads their installers to the GitHub Release, and adds a cross-platform `SHA256SUMS.txt`. It also supports manual reruns for an existing tag. A matching `docs/releases/v<version>.md` file is required.

@@ -2,10 +2,10 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef
 } from "react";
 import { Extension } from "@tiptap/core";
-import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
@@ -15,11 +15,31 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { resolveWorkspaceImagePath } from "../../lib/imageAssets";
+import { platform } from "../../platform";
+import { AssetImage } from "./AssetImage";
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 const focusPluginKey = new PluginKey("scribblemarkFocusDecoration");
 const focusState = { enabled: false };
+const EXTERNAL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
+
+function resolveDisplayImageSource(
+  source: string,
+  documentRelativePath: string
+): string {
+  if (!source) return "";
+  if (/^(data:|blob:)/i.test(source)) return source;
+  if (EXTERNAL_SCHEME.test(source) || source.startsWith("/")) return "";
+
+  const workspacePath = resolveWorkspaceImagePath(
+    documentRelativePath,
+    source
+  );
+  if (!workspacePath) return "";
+  return platform.resolveImageUrl(workspacePath);
+}
 
 const FocusDecoration = Extension.create({
   name: "scribblemarkFocusDecoration",
@@ -71,10 +91,12 @@ export interface MarkdownEditorHandle {
   toggleCodeBlock: () => void;
   insertTable: () => void;
   insertHorizontalRule: () => void;
+  insertImage: (source: string, alt?: string) => void;
 }
 
 interface MarkdownEditorProps {
   path: string;
+  documentRelativePath: string;
   content: string;
   placeholder: string;
   focusMode: boolean;
@@ -88,6 +110,7 @@ export const MarkdownEditor = forwardRef<
 >(function MarkdownEditor(
   {
     path,
+    documentRelativePath,
     content,
     placeholder,
     focusMode,
@@ -100,9 +123,28 @@ export const MarkdownEditor = forwardRef<
   const loadedPath = useRef<string | null>(null);
   const lastEmitted = useRef<string | null>(null);
   const typewriterModeRef = useRef(typewriterMode);
+  const documentRelativePathRef = useRef(documentRelativePath);
+  const exportingImagesRef = useRef(false);
   const changeHandler = useRef(onChange);
   changeHandler.current = onChange;
   typewriterModeRef.current = typewriterMode;
+  documentRelativePathRef.current = documentRelativePath;
+
+  const assetImage = useMemo(
+    () =>
+      AssetImage.configure({
+        allowBase64: true,
+        inline: false,
+        resolveSrc(source) {
+          if (exportingImagesRef.current) return source;
+          return resolveDisplayImageSource(
+            source,
+            documentRelativePathRef.current
+          );
+        }
+      }),
+    []
+  );
 
   const editor = useEditor({
     extensions: [
@@ -117,10 +159,7 @@ export const MarkdownEditor = forwardRef<
       Markdown.configure({
         indentation: { style: "space", size: 2 }
       }),
-      Image.configure({
-        allowBase64: true,
-        inline: false
-      }),
+      assetImage,
       TableKit.configure({
         table: { resizable: false }
       }),
@@ -204,7 +243,12 @@ export const MarkdownEditor = forwardRef<
     ref,
     () => ({
       getHTML() {
-        return editor?.getHTML() ?? "";
+        exportingImagesRef.current = true;
+        try {
+          return editor?.getHTML() ?? "";
+        } finally {
+          exportingImagesRef.current = false;
+        }
       },
       getMarkdown() {
         return editor?.getMarkdown() ?? "";
@@ -283,6 +327,16 @@ export const MarkdownEditor = forwardRef<
       },
       insertHorizontalRule() {
         editor?.chain().focus().setHorizontalRule().run();
+      },
+      insertImage(source, alt) {
+        editor
+          ?.chain()
+          .focus()
+          .setImage({
+            src: source,
+            alt: alt || undefined
+          })
+          .run();
       }
     }),
     [editor]

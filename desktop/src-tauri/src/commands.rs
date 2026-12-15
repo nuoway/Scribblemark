@@ -1,15 +1,18 @@
-use atomicwrites::{AllowOverwrite, AtomicFile};
+use atomicwrites::{AllowOverwrite, AtomicFile, DisallowOverwrite};
 use serde::Serialize;
 use std::{
     fs,
-    fs::OpenOptions,
-    io::Write,
+    fs::{File, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command as ProcessCommand,
     sync::Mutex,
     time::UNIX_EPOCH,
 };
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{
+    http::{header, Request, Response, StatusCode},
+    AppHandle, State, WebviewWindow,
+};
 use walkdir::{DirEntry, WalkDir};
 
 #[cfg(target_os = "windows")]
@@ -18,6 +21,8 @@ use std::os::windows::process::CommandExt;
 use crate::watcher::WorkspaceWatcher;
 
 const MARKDOWN_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
+const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 const SKIPPED_DIRECTORIES: [&str; 5] = [".git", ".scribblemark", "node_modules", "target", "dist"];
 
 #[derive(Default)]
@@ -75,6 +80,14 @@ pub struct FileProperties {
     readonly: bool,
     encoding: String,
     line_count: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageInsertion {
+    source: String,
+    workspace_path: String,
+    name: String,
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -203,6 +216,448 @@ fn validate_markdown_file(path: &Path) -> Result<(), String> {
 fn canonical_existing_path(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .map_err(|error| format!("Could not resolve the file path: {error}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssetError {
+    NoWorkspace,
+    InvalidPath,
+    Forbidden,
+    NotFound,
+    Unsupported,
+    TooLarge,
+    MethodNotAllowed,
+    Storage,
+}
+
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if extension.eq_ignore_ascii_case("jpg")
+        || extension.eq_ignore_ascii_case("jpeg")
+    {
+        Some("image/jpeg")
+    } else if extension.eq_ignore_ascii_case("gif") {
+        Some("image/gif")
+    } else if extension.eq_ignore_ascii_case("webp") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn detected_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn read_limited_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, AssetError> {
+    let metadata = fs::metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AssetError::NotFound
+        } else {
+            AssetError::Storage
+        }
+    })?;
+    if !metadata.is_file() {
+        return Err(AssetError::NotFound);
+    }
+    if metadata.len() > limit {
+        return Err(AssetError::TooLarge);
+    }
+
+    let file = File::open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AssetError::NotFound
+        } else {
+            AssetError::Storage
+        }
+    })?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AssetError::Storage)?;
+    if bytes.len() as u64 > limit {
+        return Err(AssetError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+fn read_validated_image(path: &Path) -> Result<(Vec<u8>, &'static str), AssetError> {
+    let expected_mime = image_mime_for_path(path).ok_or(AssetError::Unsupported)?;
+    let bytes = read_limited_bytes(path, MAX_IMAGE_BYTES)?;
+    if detected_image_mime(&bytes) != Some(expected_mime) {
+        return Err(AssetError::Unsupported);
+    }
+    Ok((bytes, expected_mime))
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_utf8(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return None;
+            }
+            let high = hex_value(bytes[index + 1])?;
+            let low = hex_value(bytes[index + 2])?;
+            decoded.push((high << 4) | low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn restricted_image_relative_path(decoded: &str) -> Option<String> {
+    let segments = decoded.split('/').collect::<Vec<_>>();
+    if segments.len() < 3 || segments[0] != "assets" || segments[1] != "images" {
+        return None;
+    }
+    if segments.iter().skip(2).any(|segment| {
+        segment.is_empty()
+            || *segment == "."
+            || *segment == ".."
+            || segment.contains('\\')
+            || segment.chars().any(char::is_control)
+    }) {
+        return None;
+    }
+    Some(segments.join("/"))
+}
+
+fn resolve_restricted_image(
+    root: &Path,
+    relative: &str,
+) -> Result<(PathBuf, &'static str), AssetError> {
+    let image_directory = root
+        .join("assets")
+        .join("images")
+        .canonicalize()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                AssetError::NotFound
+            } else {
+                AssetError::Forbidden
+            }
+        })?;
+    if !image_directory.is_dir() || !image_directory.starts_with(root) {
+        return Err(AssetError::Forbidden);
+    }
+
+    let file_name = relative
+        .strip_prefix("assets/images/")
+        .ok_or(AssetError::InvalidPath)?;
+    let canonical = image_directory
+        .join(file_name)
+        .canonicalize()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                AssetError::NotFound
+            } else {
+                AssetError::Forbidden
+            }
+        })?;
+    if !canonical.starts_with(&image_directory) {
+        return Err(AssetError::Forbidden);
+    }
+    let mime = image_mime_for_path(&canonical).ok_or(AssetError::Unsupported)?;
+    if !canonical.is_file() {
+        return Err(AssetError::NotFound);
+    }
+    Ok((canonical, mime))
+}
+
+fn asset_error_status(error: AssetError) -> StatusCode {
+    match error {
+        AssetError::NoWorkspace => StatusCode::UNAUTHORIZED,
+        AssetError::InvalidPath => StatusCode::BAD_REQUEST,
+        AssetError::Forbidden => StatusCode::FORBIDDEN,
+        AssetError::NotFound => StatusCode::NOT_FOUND,
+        AssetError::Unsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        AssetError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        AssetError::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+        AssetError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn asset_error_response(error: AssetError) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(asset_error_status(error))
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(error_message(error).as_bytes().to_vec())
+        .expect("static asset error response")
+}
+
+fn error_message(error: AssetError) -> &'static str {
+    match error {
+        AssetError::NoWorkspace => "No workspace is open.",
+        AssetError::InvalidPath => "Invalid image path.",
+        AssetError::Forbidden => "Image access is not allowed.",
+        AssetError::NotFound => "Image not found.",
+        AssetError::Unsupported => "Unsupported image type.",
+        AssetError::TooLarge => "Image is too large.",
+        AssetError::MethodNotAllowed => "Method not allowed.",
+        AssetError::Storage => "Could not read the image.",
+    }
+}
+
+pub fn serve_workspace_asset(
+    state: &WorkspaceState,
+    request: &Request<Vec<u8>>,
+) -> Response<Vec<u8>> {
+    if request.method().as_str() != "GET" {
+        return asset_error_response(AssetError::MethodNotAllowed);
+    }
+    let root = match current_root(state) {
+        Ok(root) => root,
+        Err(_) => return asset_error_response(AssetError::NoWorkspace),
+    };
+    let encoded = request
+        .uri()
+        .path()
+        .strip_prefix('/')
+        .unwrap_or_default();
+    let decoded = match percent_decode_utf8(encoded) {
+        Some(decoded) => decoded,
+        None => return asset_error_response(AssetError::InvalidPath),
+    };
+    let relative = match restricted_image_relative_path(&decoded) {
+        Some(relative) => relative,
+        None => return asset_error_response(AssetError::Forbidden),
+    };
+    let (path, expected_mime) = match resolve_restricted_image(&root, &relative) {
+        Ok(image) => image,
+        Err(error) => return asset_error_response(error),
+    };
+    let bytes = match read_limited_bytes(&path, MAX_IMAGE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) => return asset_error_response(error),
+    };
+    if detected_image_mime(&bytes) != Some(expected_mime) {
+        return asset_error_response(AssetError::Unsupported);
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, expected_mime)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(bytes)
+        .expect("validated image response")
+}
+
+fn ensure_safe_directory(root: &Path, directory: &Path) -> Result<PathBuf, String> {
+    match fs::symlink_metadata(directory) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err("imageDirectoryInvalid".to_string());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(directory)
+                .map_err(|error| format!("Could not create the image folder: {error}"))?;
+        }
+        Err(error) => {
+            return Err(format!("Could not inspect the image folder: {error}"));
+        }
+    }
+
+    let canonical = canonical_existing_path(directory)?;
+    if !canonical.starts_with(root) || !canonical.is_dir() {
+        return Err("imageDirectoryInvalid".to_string());
+    }
+    Ok(canonical)
+}
+
+fn image_directory(root: &Path) -> Result<PathBuf, String> {
+    ensure_safe_directory(root, &root.join("assets"))?;
+    ensure_safe_directory(root, &root.join("assets").join("images"))
+}
+
+fn short_content_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}").chars().take(10).collect()
+}
+
+fn image_slug(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    let mut slug = String::new();
+    let mut separator = false;
+    for character in stem.chars() {
+        if character.is_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            separator = false;
+            slug.extend(character.to_lowercase());
+        } else {
+            separator = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    let shortened = trimmed.chars().take(48).collect::<String>();
+    if shortened.is_empty() {
+        "image".to_string()
+    } else {
+        shortened.trim_end_matches('-').to_string()
+    }
+}
+
+fn image_alt_text(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("image");
+    let cleaned = stem
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(character, '[' | ']' | '(' | ')' | '\\')
+            {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let shortened = cleaned.chars().take(120).collect::<String>();
+    if shortened.trim().is_empty() {
+        "image".to_string()
+    } else {
+        shortened
+    }
+}
+
+fn markdown_image_path(path: &str) -> String {
+    let mut encoded = String::with_capacity(path.len());
+    for byte in path.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            encoded.push(char::from(*byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn relative_image_source(root: &Path, document: &Path, target: &Path) -> Result<String, String> {
+    let document_directory = document
+        .parent()
+        .ok_or_else(|| "The document has no parent folder.".to_string())?;
+    let target_directory = target
+        .parent()
+        .ok_or_else(|| "The image has no parent folder.".to_string())?;
+    let from = document_directory
+        .strip_prefix(root)
+        .map_err(|_| "The document is outside the workspace.".to_string())?;
+    let to = target_directory
+        .strip_prefix(root)
+        .map_err(|_| "The image is outside the workspace.".to_string())?;
+    let from_parts = from
+        .components()
+        .map(|component| component.as_os_str())
+        .collect::<Vec<_>>();
+    let to_parts = to
+        .components()
+        .map(|component| component.as_os_str())
+        .collect::<Vec<_>>();
+    let shared = from_parts
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut parts = vec!["..".to_string(); from_parts.len() - shared];
+    parts.extend(
+        to_parts[shared..]
+            .iter()
+            .map(|component| component.to_string_lossy().into_owned()),
+    );
+    let file_name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "The image has no file name.".to_string())?;
+    parts.push(file_name.to_string());
+    Ok(markdown_image_path(&parts.join("/")))
+}
+
+fn write_image_without_overwrite(
+    directory: &Path,
+    original: &Path,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let stem = format!("{}-{}", image_slug(original), short_content_hash(bytes));
+    for index in 1..=10_000 {
+        let file_name = if index == 1 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem}-{index}.{extension}")
+        };
+        let target = directory.join(file_name);
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) => {
+                if !metadata.file_type().is_symlink()
+                    && metadata.is_file()
+                    && metadata.len() == bytes.len() as u64
+                    && fs::read(&target).map(|existing| existing == bytes).unwrap_or(false)
+                {
+                    return Ok(target);
+                }
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Could not inspect the image destination: {error}"));
+            }
+        }
+
+        match AtomicFile::new(&target, DisallowOverwrite).write(|file| file.write_all(bytes)) {
+            Ok(()) => return Ok(target),
+            Err(error) => {
+                let io_error: std::io::Error = error.into();
+                if io_error.kind() == std::io::ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return Err(format!("Could not save the image: {io_error}"));
+            }
+        }
+    }
+    Err("Could not choose a unique image name.".to_string())
 }
 
 fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
@@ -634,6 +1089,59 @@ pub fn list_workspace_directories(
     Ok(directories)
 }
 
+fn import_image_asset(
+    root: &Path,
+    source_path: &Path,
+    document_path: &Path,
+) -> Result<ImageInsertion, String> {
+    let document = canonical_existing_path(document_path)?;
+    ensure_inside_workspace(root, &document)?;
+    validate_markdown_file(&document)?;
+
+    let source_file = canonical_existing_path(source_path)?;
+    if !source_file.is_file() {
+        return Err("imageImportFailed".to_string());
+    }
+    let extension = source_file
+        .extension()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "imageUnsupported".to_string())?
+        .to_ascii_lowercase();
+    if !IMAGE_EXTENSIONS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(&extension))
+    {
+        return Err("imageUnsupported".to_string());
+    }
+    let (bytes, _) = read_validated_image(&source_file).map_err(|error| match error {
+        AssetError::TooLarge => "imageTooLarge".to_string(),
+        AssetError::Unsupported => "imageUnsupported".to_string(),
+        _ => "imageImportFailed".to_string(),
+    })?;
+
+    let directory = image_directory(&root)?;
+    let target =
+        write_image_without_overwrite(&directory, &source_file, &extension, &bytes)?;
+    let workspace_path = relative_path(&root, &target);
+    let markdown_source = relative_image_source(&root, &document, &target)?;
+
+    Ok(ImageInsertion {
+        source: markdown_source,
+        workspace_path,
+        name: image_alt_text(&source_file),
+    })
+}
+
+#[tauri::command]
+pub fn import_workspace_image(
+    source_path: String,
+    document_path: String,
+    state: State<'_, WorkspaceState>,
+) -> Result<ImageInsertion, String> {
+    let root = current_root(&state)?;
+    import_image_asset(&root, Path::new(&source_path), Path::new(&document_path))
+}
+
 #[tauri::command]
 pub fn workspace_file_properties(
     path: String,
@@ -751,6 +1259,26 @@ pub fn print_active_window(window: WebviewWindow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+    fn test_directory(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "scribblemark-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path.canonicalize().unwrap()
+    }
+
+    fn asset_request(path: &str) -> Request<Vec<u8>> {
+        Request::builder()
+            .method("GET")
+            .uri(format!("http://scribblemark-asset.localhost{path}"))
+            .body(Vec::new())
+            .unwrap()
+    }
 
     #[test]
     fn normalizes_markdown_names() {
@@ -875,5 +1403,136 @@ mod tests {
         );
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn serves_validated_images_from_the_restricted_directory() {
+        let root = test_directory("asset-protocol");
+        let images = root.join("assets").join("images");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("demo.png"), PNG_BYTES).unwrap();
+        fs::write(images.join("fake.png"), b"not an image").unwrap();
+        fs::write(root.join("private.md"), b"private").unwrap();
+        let large = File::create(images.join("large.png")).unwrap();
+        large.set_len(MAX_IMAGE_BYTES + 1).unwrap();
+
+        let state = WorkspaceState::default();
+        set_root(&state, root.clone()).unwrap();
+
+        let valid = serve_workspace_asset(
+            &state,
+            &asset_request("/assets/images/demo.png"),
+        );
+        assert_eq!(valid.status(), StatusCode::OK);
+        assert_eq!(
+            valid.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
+        assert_eq!(valid.body().as_slice(), PNG_BYTES);
+
+        let traversal = serve_workspace_asset(
+            &state,
+            &asset_request("/assets/images/%2e%2e/%2e%2e/private.md"),
+        );
+        assert_eq!(traversal.status(), StatusCode::FORBIDDEN);
+
+        let fake = serve_workspace_asset(
+            &state,
+            &asset_request("/assets/images/fake.png"),
+        );
+        assert_eq!(fake.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let oversized = serve_workspace_asset(
+            &state,
+            &asset_request("/assets/images/large.png"),
+        );
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let no_workspace = serve_workspace_asset(
+            &WorkspaceState::default(),
+            &asset_request("/assets/images/demo.png"),
+        );
+        assert_eq!(no_workspace.status(), StatusCode::UNAUTHORIZED);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_that_escape_the_asset_directory() {
+        use std::os::unix::fs::symlink;
+
+        let root = test_directory("asset-symlink");
+        let images = root.join("assets").join("images");
+        fs::create_dir_all(&images).unwrap();
+        let outside = root.join("outside.png");
+        fs::write(&outside, PNG_BYTES).unwrap();
+        symlink(&outside, images.join("escape.png")).unwrap();
+
+        let state = WorkspaceState::default();
+        set_root(&state, root.clone()).unwrap();
+        let response = serve_workspace_asset(
+            &state,
+            &asset_request("/assets/images/escape.png"),
+        );
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn imports_deduplicates_and_formats_image_paths() {
+        let base = test_directory("image-import");
+        let root = base.join("workspace");
+        let document_directory = root.join("notes").join("drafts");
+        fs::create_dir_all(&document_directory).unwrap();
+        let document = document_directory.join("writing.md");
+        fs::write(&document, "# Draft").unwrap();
+        let source = base.join("图表 一.png");
+        fs::write(&source, PNG_BYTES).unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let first = import_image_asset(&root, &source, &document).unwrap();
+        assert!(first
+            .source
+            .starts_with("../../assets/images/%E5%9B%BE%E8%A1%A8-%E4%B8%80-"));
+        assert!(first.workspace_path.starts_with("assets/images/"));
+        assert_eq!(first.name, "图表 一");
+        let stored = root.join(&first.workspace_path);
+        assert_eq!(fs::read(&stored).unwrap(), PNG_BYTES);
+
+        let second = import_image_asset(&root, &source, &document).unwrap();
+        assert_eq!(second.source, first.source);
+        assert_eq!(second.workspace_path, first.workspace_path);
+
+        let state = WorkspaceState::default();
+        set_root(&state, root.clone()).unwrap();
+        let request = format!(
+            "/{}",
+            markdown_image_path(&first.workspace_path)
+        );
+        let response = serve_workspace_asset(&state, &asset_request(&request));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body().as_slice(), PNG_BYTES);
+
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn rejects_files_with_a_fake_image_extension() {
+        let base = test_directory("image-mismatch");
+        let root = base.join("workspace");
+        fs::create_dir_all(&root).unwrap();
+        let document = root.join("note.md");
+        fs::write(&document, "# Note").unwrap();
+        let fake = base.join("fake.png");
+        fs::write(&fake, b"plain text").unwrap();
+        let root = root.canonicalize().unwrap();
+
+        assert_eq!(
+            import_image_asset(&root, &fake, &document).unwrap_err(),
+            "imageUnsupported"
+        );
+        fs::remove_dir_all(&base).unwrap();
     }
 }

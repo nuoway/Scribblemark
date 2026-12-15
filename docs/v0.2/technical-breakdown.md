@@ -11,7 +11,7 @@ v0.2 要把当前“可编辑 Markdown 的桌面原型”重构为“命令驱�
 
 不在 v0.2 实现：多窗口、全文索引、DOCX/EPUB、Pandoc、版本历史、插件系统。
 
-公式、提示框、目录和图片从 v0.2 核心中拆到 v0.2.1。相关命令和菜单 ID 保留在《菜单与快捷键清单》中，但不在 v0.2 正式菜单渲染，避免一次引入过多编辑器节点、资源协议和回归面。
+图片资产作为 `v0.2.2` 独立切片，先验证文件导入、相对路径和协议边界；公式、提示框、目录与剩余图片操作进入 `v0.2.3`。相关命令和菜单 ID 保留在《菜单与快捷键清单》中，未实现前不渲染为不可用入口。
 
 ## 2. 当前基线
 
@@ -44,9 +44,9 @@ v0.2 要把当前“可编辑 Markdown 的桌面原型”重构为“命令驱�
 | `@codemirror/state`、`@codemirror/view`、`@codemirror/commands`、`@codemirror/lang-markdown` | v0.2 | 源码模式 | `import()` 懒加载独立 chunk | 首屏无影响；预计源码 chunk 80–130KB，gzip 25–40KB |
 | 自研 `FocusDecoration` / `Typewriter` / `FindReplace` | v0.2 | 写作模式与查找替换 | 随主 chunk | 小体积；插件本身不做重量级解析 |
 | `@tiptap/extension-task-list` / `@tiptap/extension-task-item` | v0.2 | 任务列表 | 随主 chunk | 小体积 |
-| `katex` | v0.2.1 | 公式渲染 | 公式块首次出现时动态加载；CSS 按需注入 | 主 chunk 不增加；公式 chunk 约 280–340KB，gzip 75–95KB |
-| 自研 `Callout` / `TableOfContents` | v0.2.1 | 提示框与目录 | 随主 chunk | 小体积 |
-| 图片处理命令 | v0.2.1 | 复制、改名、读取 | Rust 命令；前端懒加载资产路径解析模块 | 前端无第三方依赖 |
+| `katex` | v0.2.3 | 公式渲染 | 公式块首次出现时动态加载；CSS 按需注入 | 主 chunk 不增加；公式 chunk 约 280–340KB，gzip 75–95KB |
+| 自研 `Callout` / `TableOfContents` | v0.2.3 | 提示框与目录 | 随主 chunk | 小体积 |
+| 图片处理命令 | v0.2.2 | 复制、校验、受限读取 | Rust 命令；前端复用现有 TipTap Image 节点与轻量路径模块 | 前端无第三方依赖 |
 
 v0.2 构建预算：
 
@@ -54,7 +54,7 @@ v0.2 构建预算：
 | --- | --- |
 | 首屏 JS（gzip） | ≤ 280KB |
 | 源码模式 JS（gzip） | ≤ 45KB |
-| 公式 JS + CSS（gzip，v0.2.1） | ≤ 120KB |
+| 公式 JS + CSS（gzip，v0.2.3） | ≤ 120KB |
 | CSS（gzip） | ≤ 30KB |
 
 实施要求：
@@ -62,7 +62,7 @@ v0.2 构建预算：
 - 源码模式和公式组件必须通过 `React.lazy` 或动态 `import()` 引入，不能静态打进首屏。
 - `katex` 不进入应用启动路径，只在公式节点实际渲染时加载。
 - Vite 构建后输出 chunk manifest，用于检查依赖是否进入错误 chunk。
-- 超过构建预算时优先回收 v0.2.1 排版增强，而不是关闭源码模式懒加载。
+- 超过构建预算时优先回收 v0.2.3 排版增强，而不是关闭源码模式懒加载。
 
 ```text
 desktop/src/
@@ -582,88 +582,42 @@ v0.2 保证内容、撤销历史和自动保存不丢失；不承诺跨模式精
 
 ### 9.8 图片
 
-v0.2 采用保守策略：
+`v0.2.2` 已实现图片导入与受限读取的最小闭环：
 
-- 通过原生图片选择器插入。
-- 默认复制到当前工作区 `assets/images/`，文件名使用 slug + 短哈希。
-- Markdown 中保存相对路径。
-- 通过受限的自定义资产协议渲染工作区内图片。
-- 非图片 MIME、超过 10MB、工作区外路径拒绝读取。
+- 前端菜单和命令面板调用原生选择器；Rust `import_workspace_image` 验证源文件并复制到当前工作区 `assets/images/`。
+- 文件名使用 slug + 内容短哈希；内容相同的重复导入复用已有文件。
+- Markdown 只保存文档相对路径，路径段按 URL 规则转义；DOM 显示时才转换为协议 URL。
+- TipTap 节点的 `src` 属性保持 Markdown 相对路径，`getMarkdown()` 与便携 HTML 导出不会写回显示协议地址。
+- Rust 注册 `scribblemark-asset` 自定义协议，只读取当前工作区 `assets/images/`。
+- 不启用全用户目录范围的 Tauri asset protocol scope。
 
-不启用全用户目录范围的 Tauri asset protocol scope。
+协议校验顺序：
 
-Tauri 2 实现示例：
+1. 当前工作区必须存在。
+2. URL 路径只做一次 UTF-8 百分号解码。
+3. 只接受 `assets/images/` 前缀，拒绝空段、`.`、`..`、反斜杠和控制字符。
+4. 规范化目标路径，确认仍位于规范化后的资产目录内，阻止 symlink 逃逸。
+5. 只允许 `png/jpg/jpeg/gif/webp`，并要求文件签名与扩展名对应的 MIME 一致。
+6. 元数据或实际读取超过 10MB 时拒绝，响应包含 `nosniff` 且不缓存。
 
-```rust
-use tauri::{
-    http::{header, StatusCode, Uri, UriPattern},
-    Runtime,
-};
-
-const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
-const MAX_IMAGE_SIZE: u64 = 10 * 1024 * 1024;
-
-fn register_scribblemark_assets<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
-    app.uri_scheme_protocol(
-        "scribblemark-asset",
-        |ctx, request| {
-            let root = ctx
-                .state::<WorkspaceState>()
-                .root
-                .lock()
-                .map_err(|_| "workspace lock unavailable")?
-                .clone()
-                .ok_or_else(|| "workspace not open")?;
-
-            let encoded = request.uri().trim_start_matches("scribblemark-asset://");
-            let relative = percent_decode_str(encoded)
-                .decode_utf8_lossy()
-                .trim_start_matches('/')
-                .to_string();
-            let path = root.join("assets/images").join(&relative);
-            let canonical = path.canonicalize()?;
-
-            if !canonical.starts_with(root.join("assets/images").canonicalize()?) {
-                return Response::builder()
-                    .status(StatusCode::FORBIDDEN)
-                    .body(Vec::new());
-            }
-            if !is_allowed_image(&canonical) {
-                return Response::builder()
-                    .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
-                    .body(Vec::new());
-            }
-            let bytes = std::fs::read(&canonical)?;
-            if bytes.len() as u64 > MAX_IMAGE_SIZE {
-                return Response::builder()
-                    .status(StatusCode::PAYLOAD_TOO_LARGE)
-                    .body(Vec::new());
-            }
-            Response::builder()
-                .header(header::CONTENT_TYPE, image_mime_type(&canonical)?)
-                .body(bytes)
-        },
-    )
-}
-```
-
-示意代码只描述校验顺序，实现时需要收敛错误类型并使用 Tauri 2 实际 API。注册后的 CSP 需要允许 `scribblemark-asset:`，但不允许 `file:`、全用户目录路径或远程图片来源：
+CSP 只增加 Scribblemark 自有协议来源，不开放 `file:`、用户目录或远程图片：
 
 ```text
-img-src 'self' asset: http://asset.localhost scribblemark-asset: http://scribblemark-asset.localhost data:
+img-src 'self' asset: http://asset.localhost scribblemark-asset: http://scribblemark-asset.localhost blob: data:
 ```
 
-图片安全测试：
+已覆盖的安全测试：
 
 | 用例 | 预期 |
 | --- | --- |
-| 工作区内 `assets/images/demo.png` | 返回 200 和正确 MIME |
+| 工作区内 `assets/images/demo.png` | 200 和正确 MIME |
 | 工作区外路径、`..` 或 symlink 逃逸 | 403 |
-| `.md`、`.exe`、`.sh` 伪装为图片 | 415 |
-| 超过 10MB 图片 | 413 |
-| 工作区未打开 | 401/403，不返回任意本地文件 |
-| URL 编码的中文路径 | 解码后仍限制在资产目录 |
-| CSP 中的远程图片 | 阻止，除非未来明确扩展白名单 |
+| 伪装为图片的文本文件 | 415 |
+| 超过 10MB 文件 | 413 |
+| 工作区未打开 | 401 |
+| URL 编码的中文文件名 | 解码后仍位于资产目录并可读取 |
+
+图片替换、定位、粘贴/拖入、尺寸/图注与导出打包放入 `v0.2.3`。
 
 ### 9.9 公式、提示框和目录
 
@@ -894,8 +848,8 @@ interface ThemeDefinition {
 
 - 完整格式命令和快捷键。
 - 段落插入命令。
-- 表格、公式、提示框、目录。
-- 图片插入与受限资源协议。
+- 图片插入与受限资源协议（v0.2.2）。
+- 表格、公式、提示框、目录（v0.2.3）。
 - 查找替换。
 - 复制为 Markdown/HTML/纯文本。
 
@@ -921,7 +875,7 @@ interface ThemeDefinition {
 | 自定义节点语法不兼容 | 文件在其他编辑器不可读 | 仅采用标准 Markdown/GFM/内联 HTML 表达 |
 | 图片资产协议 scope 过宽 | 任意本地文件读取 | 自定义协议 + 工作区路径校验 + MIME/大小限制 |
 | 设置和菜单越做越散 | 两套动作和状态 | 所有入口只走 CommandDispatcher |
-| v0.2 范围过大 | 延迟发布 | 公式/提示框/目录/图片拆到 v0.2.1；按阶段验收 |
+| v0.2 范围过大 | 延迟发布 | 图片拆到 v0.2.2，公式/提示框/目录拆到 v0.2.3；按阶段验收 |
 
 ## 19. 开发完成定义
 

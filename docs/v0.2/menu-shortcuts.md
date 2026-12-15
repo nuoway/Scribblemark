@@ -4,7 +4,7 @@
 
 本文定义 v0.2 可交付的原生应用菜单、命令 ID、快捷键和上下文状态。v0.3 以后才实现的命令只列在“预留快捷键”中，不进入 v0.2 菜单，避免出现大量不可用入口。
 
-公式、提示框、目录和图片属于 `v0.2.1` 排版增强。它们的命令 ID 和快捷键保留在本文中，但正式 v0.2 菜单不渲染这些项；菜单构建器需要根据交付能力集过滤，而不是显示灰色但永不启用的入口。
+图片插入属于 `v0.2.2` 已实现能力；图片替换、定位、复制图片、公式、提示框和目录属于 `v0.2.3` 规划。未实现命令保留 ID 和快捷键，但菜单构建器按交付能力集过滤，不显示灰色且永久不可用的入口。
 
 快捷键记号：
 
@@ -93,7 +93,7 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | `edit.redo` | 重做 / Redo | `⌘⇧Z` | `Ctrl+Y`；Linux `Ctrl+Shift+Z` | 重做 |
 | `edit.cut` | 剪切 / Cut | `⌘X` | `Ctrl+X` | 标准剪贴板 |
 | `edit.copy` | 复制 / Copy | `⌘C` | `Ctrl+C` | 标准剪贴板 |
-| `edit.copyImage` | 拷贝图片 / Copy Image | — | — | 图片节点可操作时启用 |
+| `edit.copyImage` | 拷贝图片 / Copy Image | — | — | v0.2.3：图片节点可操作时启用 |
 | `edit.paste` | 粘贴 / Paste | `⌘V` | `Ctrl+V` | 智能粘贴 Markdown |
 | `edit.selectAll` | 全选 / Select All | `⌘A` | `Ctrl+A` | 当前编辑器全选 |
 | `edit.selectLine` | 选择当前行 / Select Line | — | — | 选择光标所在行 |
@@ -134,11 +134,11 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | --- | --- | --- | --- | --- |
 | `paragraph.table` | 表格 / Table | `⌘⌥T` | `Ctrl+Alt+T` | v0.2：插入可编辑表格 |
 | `paragraph.codeBlock` | 代码块 / Code Block | `⌘⇧K` | `Ctrl+Shift+K` | v0.2：插入带语言标签的代码块 |
-| `paragraph.mathBlock` | 公式块 / Math Block | `⌘⇧M` | `Ctrl+Shift+M` | v0.2.1：插入 KaTeX 块公式 |
-| `paragraph.callout` | 提示框 / Callout | — | — | v0.2.1：二级菜单选择 note/tip/warning/danger |
+| `paragraph.mathBlock` | 公式块 / Math Block | `⌘⇧M` | `Ctrl+Shift+M` | v0.2.3：插入 KaTeX 块公式 |
+| `paragraph.callout` | 提示框 / Callout | — | — | v0.2.3：二级菜单选择 note/tip/warning/danger |
 | `paragraph.quote` | 引用 / Blockquote | `⌘⌥Q` | `Ctrl+Alt+Q` | 切换引用块 |
 | `paragraph.horizontalRule` | 水平分割线 / Horizontal Rule | — | — | 插入分割线 |
-| `paragraph.toc` | 内容目录 / Table of Contents | — | — | v0.2.1：插入基于标题的目录 |
+| `paragraph.toc` | 内容目录 / Table of Contents | — | — | v0.2.3：插入基于标题的目录 |
 
 ### 6.3 列表与插入位置
 
@@ -165,9 +165,9 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | `format.linkOpen` | 打开链接 / Open Link | — | — | 仅选区在链接内时启用 |
 | `format.linkCopy` | 复制链接地址 / Copy Link | — | — | 仅选区在链接内时启用 |
 | `format.linkRemove` | 移除链接 / Remove Link | — | — | 仅选区在链接内时启用 |
-| `format.image` | 插入图片… / Insert Image… | `⌘⇧I` | `Ctrl+Shift+I` | v0.2.1：打开图片选择器 |
-| `format.imageReplace` | 替换图片… / Replace Image… | — | — | v0.2.1：仅图片节点选中时启用 |
-| `format.imageReveal` | 在文件管理器中显示图片 / Reveal Image | — | — | v0.2.1：仅本地图片可操作时启用 |
+| `format.image` | 插入图片… / Insert Image… | `⌘⇧I` | `Ctrl+Shift+I` | v0.2.2 已实现：打开图片选择器并复制到工作区资产 |
+| `format.imageReplace` | 替换图片… / Replace Image… | — | — | v0.2.3：仅图片节点选中时启用 |
+| `format.imageReveal` | 在文件管理器中显示图片 / Reveal Image | — | — | v0.2.3：仅本地图片可操作时启用 |
 | `format.clear` | 清除格式 / Clear Formatting | `⌘\` | `Ctrl+\` | 清除行内格式，不影响块结构 |
 
 ## 8. 视图菜单

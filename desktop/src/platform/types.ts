@@ -2,6 +2,7 @@ import type {
   FileEntry,
   FileMutationResult,
   FileProperties,
+  ImageInsertion,
   OpenWorkspaceResult,
   SaveFileResult,
   WorkspaceDirectory,
@@ -41,6 +42,8 @@ export interface PlatformAdapter {
   revealFile(path: string): Promise<void>;
   refreshWorkspace(): Promise<WorkspaceSnapshot>;
   pathExists(paths: string[]): Promise<boolean[]>;
+  importImage(documentPath: string): Promise<ImageInsertion | null>;
+  resolveImageUrl(workspacePath: string): string;
   listenWorkspaceChanges(
     handler: (rootPath: string) => void
   ): Promise<() => void>;

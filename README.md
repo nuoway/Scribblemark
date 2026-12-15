@@ -9,6 +9,7 @@ Scribblemark is a Typora-inspired Markdown writing app for developers and writer
 - `app/` — lightweight static editor prototype retained for interaction history.
 - `desktop/` — formal Tauri 2 + React + TypeScript desktop application.
 - `docs/v0.2/` — v0.2 interaction design, wireframes, shortcut map, and technical breakdown.
+- `docs/roadmap.md` — released and planned version roadmap.
 
 ## Local preview
 
@@ -42,7 +43,7 @@ The site deploys automatically from `main` through `.github/workflows/deploy-pag
 
 After GitHub Pages is enabled with **Source: GitHub Actions**, open:
 
-https://nuowei2543.github.io/Scribblemark/
+https://nuoway.github.io/Scribblemark/
 
 The GitHub Pages deployment remains unchanged and serves the static site from `preview/`.
 The workflow also builds the desktop frontend into `preview/app/`, so the direct-editing browser demo is available at `/app/`.
@@ -51,7 +52,7 @@ The workflow also builds the desktop frontend into `preview/app/`, so the direct
 
 The formal desktop project lives in `desktop/`. It uses Tauri 2, React, TypeScript, TipTap/ProseMirror, CodeMirror 6, Zustand, and Rust file-system commands.
 
-The v0.2 core slice includes native application menus, Recent Files and Recent Workspaces submenus, external file watching with conflict recovery, the full file lifecycle (Save As, rename, move, Trash, reveal, properties, close, quit), four sidebar views, quick open, unified command routing, find and replace, whole-document statistics, source/focus/typewriter modes, task lists, and complete Chinese/English UI copy.
+The v0.2 core slice includes native application menus, Recent Files and Recent Workspaces submenus, external file watching with conflict recovery, the full file lifecycle (Save As, rename, move, Trash, reveal, properties, close, quit), four sidebar views, quick open, unified command routing, find and replace, whole-document statistics, source/focus/typewriter modes, task lists, and complete Chinese/English UI copy. The current `v0.2.2` candidate adds workspace-scoped image insertion and a restricted asset protocol.
 
 ```bash
 cd desktop
@@ -69,6 +70,6 @@ See `desktop/README.md` for prerequisites, browser fallback, build commands, and
 | macOS 10.15+ | Intel (`x86_64` / amd64) | `.dmg` |
 | Windows 10/11 | x64 (`x86_64` / amd64) | NSIS `.exe`, MSI `.msi` |
 
-The desktop release workflow builds all three targets on GitHub Actions and publishes the installers with `SHA256SUMS.txt`. Download builds from the [GitHub Releases](https://github.com/nuowei2543/Scribblemark/releases) page.
+The desktop release workflow builds all three targets on GitHub Actions and publishes the installers with `SHA256SUMS.txt`. Download builds from the [GitHub Releases](https://github.com/nuoway/Scribblemark/releases) page.
 
 Current macOS packages are ad-hoc signed and Windows packages are unsigned. The release notes include Gatekeeper, SmartScreen, and WebView2 requirements.

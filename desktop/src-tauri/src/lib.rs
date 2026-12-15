@@ -4,7 +4,7 @@ mod watcher;
 
 use commands::WorkspaceState;
 use serde::Serialize;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use watcher::WorkspaceWatcher;
 
 #[derive(Clone, Serialize)]
@@ -18,6 +18,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(WorkspaceState::default())
         .manage(WorkspaceWatcher::default())
+        .register_uri_scheme_protocol("scribblemark-asset", |context, request| {
+            let state = context.app_handle().state::<WorkspaceState>();
+            commands::serve_workspace_asset(state.inner(), &request)
+        })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if id.is_empty() {
@@ -43,6 +47,7 @@ pub fn run() {
             commands::rename_workspace_file,
             commands::trash_workspace_file,
             commands::list_workspace_directories,
+            commands::import_workspace_image,
             commands::workspace_file_properties,
             commands::reveal_workspace_file,
             commands::close_active_window,

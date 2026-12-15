@@ -2,6 +2,7 @@ import type {
   FileEntry,
   FileMutationResult,
   FileProperties,
+  ImageInsertion,
   OpenWorkspaceResult,
   WorkspaceDirectory,
   WorkspaceSnapshot
@@ -10,8 +11,11 @@ import { normalizeFileName } from "../lib/text";
 import type { PlatformAdapter } from "./types";
 
 const STORAGE_KEY = "scribblemark.browser-workspace.v1";
+const IMAGE_STORAGE_KEY = "scribblemark.browser-assets.v1";
 const ROOT_PATH = "demo://scribblemark";
 const ROOT_NAME = "Scribblemark demo";
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
 interface DemoFile extends FileEntry {
   content: string;
@@ -108,6 +112,93 @@ function persist(files: DemoFile[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ files }));
 }
 
+function loadImageAssets(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(IMAGE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistImageAssets(): void {
+  try {
+    localStorage.setItem(
+      IMAGE_STORAGE_KEY,
+      JSON.stringify(imageAssets)
+    );
+  } catch {
+  }
+}
+
+function selectDemoImage(): Promise<File | null> {
+  return new Promise(resolve => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp";
+    input.addEventListener("change", () => resolve(input.files?.[0] ?? null), {
+      once: true
+    });
+    input.addEventListener("cancel", () => resolve(null), { once: true });
+    input.click();
+  });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(String(reader.result)));
+    reader.addEventListener("error", () =>
+      reject(reader.error ?? new Error("imageImportFailed"))
+    );
+    reader.readAsDataURL(file);
+  });
+}
+
+function contentHash(bytes: ArrayBuffer): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new Uint8Array(bytes)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function demoImageSlug(fileName: string): string {
+  const stem = fileName.replace(/\.[^.]+$/, "");
+  const slug = stem
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug || "image";
+}
+
+function relativeImageSource(
+  documentPath: string,
+  workspacePath: string
+): string {
+  const documentDirectory = relativeOf(documentPath).split("/").slice(0, -1);
+  const target = workspacePath.split("/");
+  let shared = 0;
+  while (
+    shared < documentDirectory.length &&
+    shared < target.length - 1 &&
+    documentDirectory[shared] === target[shared]
+  ) {
+    shared += 1;
+  }
+  return [
+    ...documentDirectory.slice(shared).map(() => ".."),
+    ...target.slice(shared)
+  ].join("/");
+}
+
 function snapshotOf(files: DemoFile[]): WorkspaceSnapshot {
   return {
     rootPath: ROOT_PATH,
@@ -160,6 +251,7 @@ function mutation(file: DemoFile): FileMutationResult {
 }
 
 let files = loadFiles();
+let imageAssets = loadImageAssets();
 
 export const browserAdapter: PlatformAdapter = {
   mode: "browser",
@@ -372,6 +464,36 @@ export const browserAdapter: PlatformAdapter = {
         path === ROOT_PATH ||
         files.some(file => file.path === path)
     );
+  },
+
+  async importImage(documentPath) {
+    const file = await selectDemoImage();
+    if (!file) return null;
+    const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
+    if (
+      !IMAGE_EXTENSIONS.has(extension) ||
+      (file.type && !file.type.startsWith("image/"))
+    ) {
+      throw new Error("imageUnsupported");
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      throw new Error("imageTooLarge");
+    }
+
+    const bytes = await file.arrayBuffer();
+    const workspacePath = `assets/images/${demoImageSlug(file.name)}-${contentHash(bytes)}.${extension}`;
+    const dataUrl = await readFileAsDataUrl(file);
+    imageAssets = { ...imageAssets, [workspacePath]: dataUrl };
+    persistImageAssets();
+    return {
+      source: relativeImageSource(documentPath, workspacePath),
+      workspacePath,
+      name: file.name.replace(/\.[^.]+$/, "") || "image"
+    } satisfies ImageInsertion;
+  },
+
+  resolveImageUrl(workspacePath) {
+    return imageAssets[workspacePath] ?? "";
   },
 
   async listenWorkspaceChanges() {

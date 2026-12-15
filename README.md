@@ -52,7 +52,7 @@ The workflow also builds the desktop frontend into `preview/app/`, so the direct
 
 The formal desktop project lives in `desktop/`. It uses Tauri 2, React, TypeScript, TipTap/ProseMirror, CodeMirror 6, Zustand, and Rust file-system commands.
 
-The v0.2 core slice includes native application menus, Recent Files and Recent Workspaces submenus, external file watching with conflict recovery, the full file lifecycle (Save As, rename, move, Trash, reveal, properties, close, quit), four sidebar views, quick open, unified command routing, find and replace, whole-document statistics, source/focus/typewriter modes, task lists, and complete Chinese/English UI copy. The current `v0.2.2` candidate adds workspace-scoped image insertion and a restricted asset protocol.
+The v0.2 core slice includes native application menus, Recent Files and Recent Workspaces submenus, external file watching with conflict recovery, the full file lifecycle (Save As, rename, move, Trash, reveal, properties, close, quit), four sidebar views, quick open, unified command routing, find and replace, whole-document statistics, source/focus/typewriter modes, task lists, and complete Chinese/English UI copy. `v0.2.2` adds workspace-scoped image insertion and a restricted asset protocol.
 
 ```bash
 cd desktop

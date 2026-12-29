@@ -19,7 +19,7 @@ The formal desktop application for Scribblemark. It uses a direct-editing Markdo
 
 The production bundle is local-first. The only runtime network capability currently allowed by the CSP is the local Tauri IPC channel and the Vite development server.
 
-`v0.2.2` added image insertion, and the release-ready `v0.2.3` completes the image workflow: paste/drop import, missing-image recovery, image context actions, clipboard copy, and relative-path rewriting when documents move or use Save As. Imported images still live in the workspace `assets/images/` directory and the `scribblemark-asset` protocol only serves validated images from that directory.
+`v0.2.2` added image insertion, and the `v0.2.3` release completes the image workflow: paste/drop import, missing-image recovery, image context actions, clipboard copy, and relative-path rewriting when documents move or use Save As. Imported images still live in the workspace `assets/images/` directory and the `scribblemark-asset` protocol only serves validated images from that directory.
 
 ## Supported Platforms
 

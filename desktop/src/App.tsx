@@ -1578,6 +1578,7 @@ export default function App() {
                   focusMode={focusMode}
                   typewriterMode={typewriterMode}
                   onChange={updateContent}
+                  reportError={reportError}
                 />
               </div>
               {sourceMode ? (

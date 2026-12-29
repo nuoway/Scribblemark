@@ -1,6 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import {
+  imageFileNameForFile,
+  isSupportedImageFile
+} from "../lib/imageAssets";
+import { writeImageBlobToClipboard } from "../lib/clipboard";
 import type {
   FileEntry,
   FileMutationResult,
@@ -26,6 +31,14 @@ const IMAGE_FILTERS = [
     extensions: ["png", "jpg", "jpeg", "gif", "webp"]
   }
 ];
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp"
+};
 
 async function loadSnapshot(rootPath: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("open_workspace", { rootPath });
@@ -212,8 +225,48 @@ export const desktopAdapter: PlatformAdapter = {
     });
   },
 
+  async importImageFile(documentPath, file) {
+    if (!isSupportedImageFile(file)) {
+      throw new Error("imageUnsupported");
+    }
+    const fileName = imageFileNameForFile(file);
+    if (!fileName) throw new Error("imageUnsupported");
+    if (file.size > MAX_IMAGE_BYTES) {
+      throw new Error("imageTooLarge");
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return invoke<ImageInsertion>(
+      "import_workspace_image_bytes",
+      bytes,
+      {
+        headers: {
+          "x-file-name": encodeURIComponent(fileName),
+          "x-document-path": encodeURIComponent(documentPath)
+        }
+      }
+    );
+  },
+
   resolveImageUrl(workspacePath) {
     return convertFileSrc(workspacePath, "scribblemark-asset");
+  },
+
+  async revealAsset(workspacePath) {
+    await invoke("reveal_workspace_asset", { workspacePath });
+  },
+
+  async copyAssetImage(workspacePath) {
+    const extension =
+      workspacePath.split(".").at(-1)?.toLowerCase() ?? "";
+    const mime = IMAGE_MIME_TYPES[extension];
+    if (!mime) throw new Error("imageUnsupported");
+    const blob = invoke<ArrayBuffer>(
+      "read_workspace_image_bytes",
+      { workspacePath }
+    ).then(
+      bytes => new Blob([bytes], { type: mime })
+    );
+    await writeImageBlobToClipboard(blob);
   },
 
   async listenWorkspaceChanges(handler) {

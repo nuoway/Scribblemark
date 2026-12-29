@@ -19,7 +19,7 @@ The formal desktop application for Scribblemark. It uses a direct-editing Markdo
 
 The production bundle is local-first. The only runtime network capability currently allowed by the CSP is the local Tauri IPC channel and the Vite development server.
 
-`v0.2.2` adds image insertion. Imported images are validated and copied into the workspace `assets/images/` directory, Markdown stores a relative path, and the `scribblemark-asset` protocol only serves validated images from that directory.
+`v0.2.2` added image insertion, and the release-ready `v0.2.3` completes the image workflow: paste/drop import, missing-image recovery, image context actions, clipboard copy, and relative-path rewriting when documents move or use Save As. Imported images still live in the workspace `assets/images/` directory and the `scribblemark-asset` protocol only serves validated images from that directory.
 
 ## Supported Platforms
 
@@ -113,8 +113,8 @@ The native matrix uses `windows-latest`, `macos-15-intel`, and `macos-15`. The t
 Pushing a semantic tag that matches `desktop/src-tauri/tauri.conf.json` triggers `.github/workflows/desktop-release.yml`:
 
 ```bash
-git tag v0.2.2
-git push origin v0.2.2
+git tag v0.2.3
+git push origin v0.2.3
 ```
 
 The workflow builds all three platforms, uploads their installers to the GitHub Release, and adds a cross-platform `SHA256SUMS.txt`. It also supports manual reruns for an existing tag. A matching `docs/releases/v<version>.md` file is required.
@@ -136,6 +136,10 @@ Release notes are written to `docs/releases/`. The workflow will not publish if 
 - Rename and move operations stay inside the workspace and reject collisions.
 - Delete moves the file to the system Trash instead of unlinking it directly.
 - Save As may switch the active workspace root to the chosen destination folder.
+- Moving a document rewrites relative image paths for validated workspace assets. Missing assets keep a workspace-relative path so the editor can show a recovery placeholder.
+- Saving outside the current workspace copies only referenced, signature-validated images into the new workspace `assets/images/` directory before rewriting their Markdown paths.
+- Pasted and dropped images travel through validated raw IPC when running as the desktop app; their bytes are not trusted until extension, signature, size, and workspace-boundary checks pass.
+- Copying an image to the system clipboard reads it through the restricted asset path and writes a PNG representation; the original file on disk is not modified.
 - HTML export uses a native save dialog and only accepts an `.html` or `.htm` target.
 - Recent files and workspaces are validated in one native batch. Missing paths are removed before the native menu is rebuilt.
 
@@ -148,6 +152,8 @@ Source mode is a lazy-loaded CodeMirror 6 chunk. The direct editor remains mount
 Native application menus are generated from a single frontend menu tree and rebuilt when language, document state, save state, view mode, or theme changes. macOS uses the system menu bar; Windows and Linux use the window menu bar. Menu selections and the browser shortcut router share the same command IDs with timestamp-based de-duplication.
 
 The file lifecycle now covers Save As, rename, move, move to Trash, reveal in file manager, file properties, close window, and quit. Closing or quitting waits for pending automatic saves first. Rename, move, and delete are confirmed where appropriate, and read-only files remain exportable and Save-As-able.
+
+The image workflow now covers picker insert, clipboard paste, drag-and-drop, missing-image placeholders with relink, replace, reveal, copy image, copy Markdown path, and path-preserving move/Save As behavior. Image sizing, alignment, captions, orphan cleanup, and HTML asset bundling remain later roadmap items.
 
 The native menu rebuilds its Recent Files and Recent Workspaces submenus as paths change. Workspace changes from outside Scribblemark are detected by the Rust watcher and handled without an edit/preview split or a blocking reload.
 

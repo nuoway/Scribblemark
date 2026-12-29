@@ -2,9 +2,14 @@ import { mergeAttributes } from "@tiptap/core";
 import Image, {
   type ImageOptions
 } from "@tiptap/extension-image";
+import { ReactNodeViewRenderer } from "@tiptap/react";
+import { AssetImageNodeView } from "./AssetImageNodeView";
 
-interface AssetImageOptions extends ImageOptions {
+export interface AssetImageOptions extends ImageOptions {
   resolveSrc: (source: string) => string;
+  getDocumentPath: () => string;
+  getDocumentRelativePath: () => string;
+  reportError: (message: string) => void;
 }
 
 export const AssetImage = Image.extend<AssetImageOptions>({
@@ -16,8 +21,15 @@ export const AssetImage = Image.extend<AssetImageOptions>({
         HTMLAttributes: {},
         resize: false
       }),
-      resolveSrc: (source: string) => source
+      resolveSrc: (source: string) => source,
+      getDocumentPath: () => "",
+      getDocumentRelativePath: () => "",
+      reportError: () => undefined
     } as AssetImageOptions;
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(AssetImageNodeView);
   },
 
   parseHTML() {

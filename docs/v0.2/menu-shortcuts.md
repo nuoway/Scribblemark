@@ -4,7 +4,7 @@
 
 本文定义 v0.2 可交付的原生应用菜单、命令 ID、快捷键和上下文状态。v0.3 以后才实现的命令只列在“预留快捷键”中，不进入 v0.2 菜单，避免出现大量不可用入口。
 
-图片插入属于 `v0.2.2` 已实现能力；图片替换、定位、复制图片、公式、提示框和目录属于 `v0.2.3` 规划。未实现命令保留 ID 和快捷键，但菜单构建器按交付能力集过滤，不显示灰色且永久不可用的入口。
+图片插入属于 `v0.2.2`；图片粘贴/拖入、替换、重新定位、文件管理器定位、复制图片和复制 Markdown 路径属于 `v0.2.3`，通过直接操作图片节点或右键菜单触发，不新增全局快捷键。公式、提示框和目录属于 `v0.2.4` 规划。未实现命令保留 ID 和快捷键，但菜单构建器按交付能力集过滤，不显示灰色且永久不可用的入口。
 
 快捷键记号：
 
@@ -93,8 +93,8 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | `edit.redo` | 重做 / Redo | `⌘⇧Z` | `Ctrl+Y`；Linux `Ctrl+Shift+Z` | 重做 |
 | `edit.cut` | 剪切 / Cut | `⌘X` | `Ctrl+X` | 标准剪贴板 |
 | `edit.copy` | 复制 / Copy | `⌘C` | `Ctrl+C` | 标准剪贴板 |
-| `edit.copyImage` | 拷贝图片 / Copy Image | — | — | v0.2.3：图片节点可操作时启用 |
-| `edit.paste` | 粘贴 / Paste | `⌘V` | `Ctrl+V` | 智能粘贴 Markdown |
+| `edit.copyImage` | 拷贝图片 / Copy Image | — | — | v0.2.3 已实现：图片右键菜单将位图作为 PNG 写入系统剪贴板 |
+| `edit.paste` | 粘贴 / Paste | `⌘V` | `Ctrl+V` | 智能粘贴 Markdown；剪贴板含图片文件时导入为工作区相对路径图片 |
 | `edit.selectAll` | 全选 / Select All | `⌘A` | `Ctrl+A` | 当前编辑器全选 |
 | `edit.selectLine` | 选择当前行 / Select Line | — | — | 选择光标所在行 |
 | `edit.selectParagraph` | 选择当前段落 / Select Paragraph | — | — | 选择当前块 |
@@ -134,11 +134,11 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | --- | --- | --- | --- | --- |
 | `paragraph.table` | 表格 / Table | `⌘⌥T` | `Ctrl+Alt+T` | v0.2：插入可编辑表格 |
 | `paragraph.codeBlock` | 代码块 / Code Block | `⌘⇧K` | `Ctrl+Shift+K` | v0.2：插入带语言标签的代码块 |
-| `paragraph.mathBlock` | 公式块 / Math Block | `⌘⇧M` | `Ctrl+Shift+M` | v0.2.3：插入 KaTeX 块公式 |
-| `paragraph.callout` | 提示框 / Callout | — | — | v0.2.3：二级菜单选择 note/tip/warning/danger |
+| `paragraph.mathBlock` | 公式块 / Math Block | `⌘⇧M` | `Ctrl+Shift+M` | v0.2.4：插入 KaTeX 块公式 |
+| `paragraph.callout` | 提示框 / Callout | — | — | v0.2.4：二级菜单选择 note/tip/warning/danger |
 | `paragraph.quote` | 引用 / Blockquote | `⌘⌥Q` | `Ctrl+Alt+Q` | 切换引用块 |
 | `paragraph.horizontalRule` | 水平分割线 / Horizontal Rule | — | — | 插入分割线 |
-| `paragraph.toc` | 内容目录 / Table of Contents | — | — | v0.2.3：插入基于标题的目录 |
+| `paragraph.toc` | 内容目录 / Table of Contents | — | — | v0.2.4：插入基于标题的目录 |
 
 ### 6.3 列表与插入位置
 
@@ -166,8 +166,9 @@ macOS 使用系统 App 菜单；Windows/Linux 将“设置、关于、退出”�
 | `format.linkCopy` | 复制链接地址 / Copy Link | — | — | 仅选区在链接内时启用 |
 | `format.linkRemove` | 移除链接 / Remove Link | — | — | 仅选区在链接内时启用 |
 | `format.image` | 插入图片… / Insert Image… | `⌘⇧I` | `Ctrl+Shift+I` | v0.2.2 已实现：打开图片选择器并复制到工作区资产 |
-| `format.imageReplace` | 替换图片… / Replace Image… | — | — | v0.2.3：仅图片节点选中时启用 |
-| `format.imageReveal` | 在文件管理器中显示图片 / Reveal Image | — | — | v0.2.3：仅本地图片可操作时启用 |
+| `format.imageReplace` | 替换图片… / Replace Image… | — | — | v0.2.3 已实现：图片缺失时显示“重新定位”，右键菜单触发 |
+| `format.imageReveal` | 在文件管理器中显示图片 / Reveal Image | — | — | v0.2.3 已实现：仅桌面端本地图片可操作时启用 |
+| `format.imageCopyPath` | 复制 Markdown 路径 / Copy Markdown Path | — | — | v0.2.3 已实现：从图片右键菜单复制相对路径 |
 | `format.clear` | 清除格式 / Clear Formatting | `⌘\` | `Ctrl+\` | 清除行内格式，不影响块结构 |
 
 ## 8. 视图菜单

@@ -29,9 +29,7 @@ pub fn run() {
             }
             let _ = app.emit(
                 "native-menu-command",
-                NativeMenuCommand {
-                    id: id.to_string(),
-                },
+                NativeMenuCommand { id: id.to_string() },
             );
         })
         .invoke_handler(tauri::generate_handler![
@@ -48,8 +46,11 @@ pub fn run() {
             commands::trash_workspace_file,
             commands::list_workspace_directories,
             commands::import_workspace_image,
+            commands::import_workspace_image_bytes,
             commands::workspace_file_properties,
             commands::reveal_workspace_file,
+            commands::reveal_workspace_asset,
+            commands::read_workspace_image_bytes,
             commands::close_active_window,
             commands::quit_app,
             menu::configure_app_menu,

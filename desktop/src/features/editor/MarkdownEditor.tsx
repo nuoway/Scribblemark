@@ -11,11 +11,14 @@ import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import { Markdown } from "@tiptap/markdown";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { resolveWorkspaceImagePath } from "../../lib/imageAssets";
+import {
+  isSupportedImageFile,
+  resolveWorkspaceImagePath
+} from "../../lib/imageAssets";
 import { platform } from "../../platform";
 import { AssetImage } from "./AssetImage";
 
@@ -24,6 +27,7 @@ export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 const focusPluginKey = new PluginKey("scribblemarkFocusDecoration");
 const focusState = { enabled: false };
 const EXTERNAL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 
 function resolveDisplayImageSource(
   source: string,
@@ -102,6 +106,25 @@ interface MarkdownEditorProps {
   focusMode: boolean;
   typewriterMode: boolean;
   onChange: (markdown: string) => void;
+  reportError: (message: string) => void;
+}
+
+function imageFilesFromTransfer(
+  transfer: DataTransfer | null
+): File[] | null {
+  if (!transfer) return null;
+  const files = Array.from(transfer.files ?? []);
+  if (files.length === 0) {
+    for (const item of Array.from(transfer.items ?? [])) {
+      if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  const candidates = files.filter(
+    file => file.type.startsWith("image/") || IMAGE_NAME.test(file.name)
+  );
+  return candidates.length > 0 ? candidates : null;
 }
 
 export const MarkdownEditor = forwardRef<
@@ -115,7 +138,8 @@ export const MarkdownEditor = forwardRef<
     placeholder,
     focusMode,
     typewriterMode,
-    onChange
+    onChange,
+    reportError
   },
   ref
 ) {
@@ -124,11 +148,18 @@ export const MarkdownEditor = forwardRef<
   const lastEmitted = useRef<string | null>(null);
   const typewriterModeRef = useRef(typewriterMode);
   const documentRelativePathRef = useRef(documentRelativePath);
+  const documentPathRef = useRef(path);
   const exportingImagesRef = useRef(false);
   const changeHandler = useRef(onChange);
+  const reportErrorRef = useRef(reportError);
+  const insertImageFilesRef = useRef<(files: File[]) => void>(
+    () => undefined
+  );
   changeHandler.current = onChange;
+  reportErrorRef.current = reportError;
   typewriterModeRef.current = typewriterMode;
   documentRelativePathRef.current = documentRelativePath;
+  documentPathRef.current = path;
 
   const assetImage = useMemo(
     () =>
@@ -141,6 +172,11 @@ export const MarkdownEditor = forwardRef<
             source,
             documentRelativePathRef.current
           );
+        },
+        getDocumentPath: () => documentPathRef.current,
+        getDocumentRelativePath: () => documentRelativePathRef.current,
+        reportError(message) {
+          reportErrorRef.current(message);
         }
       }),
     []
@@ -180,6 +216,32 @@ export const MarkdownEditor = forwardRef<
         class: "markdown-editor",
         spellcheck: "true",
         "aria-label": placeholder
+      },
+      handlePaste(_view, event) {
+        const files = imageFilesFromTransfer(event.clipboardData);
+        if (!files) return false;
+        event.preventDefault();
+        insertImageFilesRef.current(files);
+        return true;
+      },
+      handleDrop(view, event, _slice, moved) {
+        if (moved) return false;
+        const files = imageFilesFromTransfer(event.dataTransfer);
+        if (!files) return false;
+        event.preventDefault();
+        const coordinates = view.posAtCoords({
+          left: event.clientX,
+          top: event.clientY
+        });
+        if (coordinates) {
+          view.dispatch(
+            view.state.tr.setSelection(
+              TextSelection.near(view.state.doc.resolve(coordinates.pos))
+            )
+          );
+        }
+        insertImageFilesRef.current(files);
+        return true;
       }
     },
     onUpdate: ({ editor: currentEditor }) => {
@@ -191,6 +253,38 @@ export const MarkdownEditor = forwardRef<
       }
     }
   });
+
+  insertImageFilesRef.current = files => {
+    if (!editor) return;
+    const documentPath = documentPathRef.current;
+    void (async () => {
+      for (const file of files) {
+        if (!isSupportedImageFile(file)) {
+          reportErrorRef.current("imageUnsupported");
+          continue;
+        }
+        try {
+          const insertion = await platform.importImageFile(
+            documentPath,
+            file
+          );
+          if (documentPathRef.current !== documentPath) return;
+          editor
+            .chain()
+            .focus()
+            .setImage({
+              src: insertion.source,
+              alt: insertion.name
+            })
+            .run();
+        } catch (error) {
+          reportErrorRef.current(
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+      }
+    })();
+  };
 
   const scrollCursorToCenter = () => {
     if (!editor || !scrollRef.current) return;

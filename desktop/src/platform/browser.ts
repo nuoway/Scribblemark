@@ -7,6 +7,13 @@ import type {
   WorkspaceDirectory,
   WorkspaceSnapshot
 } from "../types";
+import {
+  imageFileNameForFile,
+  isSupportedImageFile,
+  relativeWorkspaceImageSource,
+  relocateMarkdownImageSources
+} from "../lib/imageAssets";
+import { writeImageBlobToClipboard } from "../lib/clipboard";
 import { normalizeFileName } from "../lib/text";
 import type { PlatformAdapter } from "./types";
 
@@ -15,7 +22,6 @@ const IMAGE_STORAGE_KEY = "scribblemark.browser-assets.v1";
 const ROOT_PATH = "demo://scribblemark";
 const ROOT_NAME = "Scribblemark demo";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
 interface DemoFile extends FileEntry {
   content: string;
@@ -179,26 +185,6 @@ function demoImageSlug(fileName: string): string {
   return slug || "image";
 }
 
-function relativeImageSource(
-  documentPath: string,
-  workspacePath: string
-): string {
-  const documentDirectory = relativeOf(documentPath).split("/").slice(0, -1);
-  const target = workspacePath.split("/");
-  let shared = 0;
-  while (
-    shared < documentDirectory.length &&
-    shared < target.length - 1 &&
-    documentDirectory[shared] === target[shared]
-  ) {
-    shared += 1;
-  }
-  return [
-    ...documentDirectory.slice(shared).map(() => ".."),
-    ...target.slice(shared)
-  ].join("/");
-}
-
 function snapshotOf(files: DemoFile[]): WorkspaceSnapshot {
   return {
     rootPath: ROOT_PATH,
@@ -246,12 +232,95 @@ function migratedFile(file: DemoFile, path: string): DemoFile {
 function mutation(file: DemoFile): FileMutationResult {
   return {
     snapshot: snapshotOf(files),
-    activePath: file.path
+    activePath: file.path,
+    content: file.content
   };
 }
 
 let files = loadFiles();
 let imageAssets = loadImageAssets();
+
+function detectedImageMime(bytes: Uint8Array): string | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 6 &&
+    String.fromCharCode(...bytes.slice(0, 4)) === "GIF8" &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+    String.fromCharCode(...bytes.slice(8, 12)) === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+function expectedImageMime(extension: string): string | null {
+  if (extension === "png") return "image/png";
+  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "gif") return "image/gif";
+  if (extension === "webp") return "image/webp";
+  return null;
+}
+
+async function importBrowserImage(
+  documentPath: string,
+  file: File
+): Promise<ImageInsertion> {
+  if (!isSupportedImageFile(file)) {
+    throw new Error("imageUnsupported");
+  }
+  const fileName = imageFileNameForFile(file);
+  if (!fileName) throw new Error("imageUnsupported");
+  const extension = fileName.split(".").at(-1)?.toLowerCase() ?? "";
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error("imageTooLarge");
+  }
+
+  const bytes = await file.arrayBuffer();
+  if (detectedImageMime(new Uint8Array(bytes)) !== expectedImageMime(extension)) {
+    throw new Error("imageUnsupported");
+  }
+  const workspacePath = `assets/images/${demoImageSlug(fileName)}-${contentHash(bytes)}.${extension}`;
+  const source = relativeWorkspaceImageSource(
+    relativeOf(documentPath),
+    workspacePath
+  );
+  if (!source) throw new Error("imageImportFailed");
+  const dataUrl = await readFileAsDataUrl(file);
+  imageAssets = { ...imageAssets, [workspacePath]: dataUrl };
+  persistImageAssets();
+  return {
+    source,
+    workspacePath,
+    name: fileName.replace(/\.[^.]+$/, "") || "image"
+  };
+}
 
 export const browserAdapter: PlatformAdapter = {
   mode: "browser",
@@ -400,6 +469,11 @@ export const browserAdapter: PlatformAdapter = {
       throw new Error("fileExists");
     }
     const next = migratedFile(source, targetPath);
+    next.content = relocateMarkdownImageSources(
+      source.relativePath,
+      next.relativePath,
+      source.content
+    );
     files = files.map(entry =>
       entry.path === source.path ? next : entry
     );
@@ -454,6 +528,17 @@ export const browserAdapter: PlatformAdapter = {
     throw new Error("revealUnavailable");
   },
 
+  async revealAsset() {
+    throw new Error("revealUnavailable");
+  },
+
+  async copyAssetImage(workspacePath) {
+    const dataUrl = imageAssets[workspacePath];
+    if (!dataUrl) throw new Error("imageUnavailable");
+    const blob = fetch(dataUrl).then(response => response.blob());
+    await writeImageBlobToClipboard(blob);
+  },
+
   async refreshWorkspace() {
     return snapshotOf(files);
   },
@@ -469,27 +554,11 @@ export const browserAdapter: PlatformAdapter = {
   async importImage(documentPath) {
     const file = await selectDemoImage();
     if (!file) return null;
-    const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-    if (
-      !IMAGE_EXTENSIONS.has(extension) ||
-      (file.type && !file.type.startsWith("image/"))
-    ) {
-      throw new Error("imageUnsupported");
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      throw new Error("imageTooLarge");
-    }
+    return importBrowserImage(documentPath, file);
+  },
 
-    const bytes = await file.arrayBuffer();
-    const workspacePath = `assets/images/${demoImageSlug(file.name)}-${contentHash(bytes)}.${extension}`;
-    const dataUrl = await readFileAsDataUrl(file);
-    imageAssets = { ...imageAssets, [workspacePath]: dataUrl };
-    persistImageAssets();
-    return {
-      source: relativeImageSource(documentPath, workspacePath),
-      workspacePath,
-      name: file.name.replace(/\.[^.]+$/, "") || "image"
-    } satisfies ImageInsertion;
+  async importImageFile(documentPath, file) {
+    return importBrowserImage(documentPath, file);
   },
 
   resolveImageUrl(workspacePath) {

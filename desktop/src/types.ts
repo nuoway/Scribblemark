@@ -38,6 +38,7 @@ export interface OpenWorkspaceResult {
 export interface FileMutationResult {
   snapshot: WorkspaceSnapshot;
   activePath: string;
+  content?: string;
 }
 
 export type SaveFileStatus =

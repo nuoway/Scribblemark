@@ -88,6 +88,7 @@ function fromMutation(
   result: FileMutationResult,
   content: string
 ) {
+  const nextContent = result.content ?? content;
   const active = result.snapshot.files.find(
     file => file.path === result.activePath
   );
@@ -97,8 +98,8 @@ function fromMutation(
     files: result.snapshot.files,
     activePath: result.activePath,
     activeName: active?.name ?? "",
-    content,
-    savedContent: content,
+    content: nextContent,
+    savedContent: nextContent,
     saveState: "saved" as const,
     externalConflict: null
   };

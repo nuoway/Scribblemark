@@ -43,7 +43,13 @@ export interface PlatformAdapter {
   refreshWorkspace(): Promise<WorkspaceSnapshot>;
   pathExists(paths: string[]): Promise<boolean[]>;
   importImage(documentPath: string): Promise<ImageInsertion | null>;
+  importImageFile(
+    documentPath: string,
+    file: File
+  ): Promise<ImageInsertion>;
   resolveImageUrl(workspacePath: string): string;
+  revealAsset(workspacePath: string): Promise<void>;
+  copyAssetImage(workspacePath: string): Promise<void>;
   listenWorkspaceChanges(
     handler: (rootPath: string) => void
   ): Promise<() => void>;

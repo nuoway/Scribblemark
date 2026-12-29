@@ -87,7 +87,7 @@ jobs:
             bundles: dmg
             apple_signing_identity: "-"
           - name: macos-arm64
-            os: macos-26
+            os: macos-15-intel
             target: aarch64-apple-darwin
             bundles: dmg
             apple_signing_identity: "-"
@@ -115,8 +115,12 @@ jobs:
           workspaces: desktop/src-tauri -> target
           key: release-${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
-      - name: Rust tests
+      - name: Rust tests (target)
+        if: matrix.name != 'macos-arm64'
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib --target ${{ matrix.target }}
+      - name: Rust tests (host)
+        if: matrix.name == 'macos-arm64'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
       - name: Build installers
         env:
           CI: "true"
